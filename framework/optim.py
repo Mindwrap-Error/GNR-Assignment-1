@@ -18,9 +18,10 @@ class Optimizer:
                 p.grad = backend.Tensor([0.0]*p.data.size(), p.shape)
 
 class SGD(Optimizer):
-    def __init__(self, parameters, lr=0.01, momentum=0.0):
+    def __init__(self, parameters, lr=0.01, momentum=0.0, weight_decay=0.0):
         super().__init__(parameters, lr)
         self.momentum = momentum
+        self.weight_decay = weight_decay
         self.velocities = [] if momentum > 0 else None
         if self.velocities is not None:
              for p in parameters:
@@ -31,40 +32,56 @@ class SGD(Optimizer):
             if p.grad is None:
                 continue
             
+            # Weight Decay
+            if self.weight_decay != 0:
+                # p.grad = p.grad + weight_decay * p.data
+                # We need to construct a tensor for p.data * weight_decay
+                wd_vec = [self.weight_decay] * p.data.size()
+                wd_tensor = backend.Tensor(wd_vec, p.shape)
+                
+                # Element-wise mul manually?
+                # Actually, p.data is the parameter values.
+                # p.grad += p.data * weight_decay
+                
+                # Current backend only has mul(Tensor).
+                # So we do:
+                decay = p.data.mul(wd_tensor)
+                p.grad = p.grad.add(decay)
+
             if self.momentum > 0:
-                # v = momentum * v - lr * grad
-                # p = p + v
-                # Or standard: v = momentum * v + grad; p = p - lr * v
-                # Let's use: v = momentum * v + grad
+                # v = momentum * v + grad
+                # p = p - lr * v
                 
-                # I need scalar multiplication for tensors in backend.
-                # Right now I only have element-wise mul (Tensor * Tensor).
-                # I can create a scalar tensor? No broadcasting yet...
-                # I need to implement scalar mul in backend/bindings or update add/mul.
-                # Or just do p -= lr * grad manually in C++ loops?
+                # Create momentum tensor
+                mom_vec = [self.momentum] * p.data.size()
+                mom_tensor = backend.Tensor(mom_vec, p.shape)
                 
-                # Given strict constraints, I'll implement a `sgd_step` in C++ for efficiency?
-                # No, that's too specific.
+                # v * momentum
+                v_scaled = self.velocities[i].mul(mom_tensor)
                 
-                # I will create Scalar tensors.
-                # lr_tensor = Tensor([lr], [1])? No broadcasting.
-                # I have to create full size tensor for lr. Inefficient but works.
-                pass
-            
-            # Simple SGD: p = p - lr * grad
-            # p.data.sub(grad * lr)
-            
-            # Create LR tensor
-            size = p.data.size()
-            lr_vec = [self.lr] * size
-            lr_tensor = backend.Tensor(lr_vec, p.shape)
-            
-            update = p.grad.mul(lr_tensor)
-            p.data = p.data.sub(update) 
-            # Note: updating p.data in place (reassigning). 
-            # The python Tensor object wrapper stays same, but .data is replaced.
-            # This breaks graph connectivity if p was used in a graph that is retained?
-            # Optimizer step assumes graph is done.
+                # v_new = v_scaled + grad
+                self.velocities[i] = v_scaled.add(p.grad)
+                
+                # Update p using velocity
+                # p = p - lr * v_new
+                
+                lr_vec = [self.lr] * p.data.size()
+                lr_tensor = backend.Tensor(lr_vec, p.shape)
+                
+                update = self.velocities[i].mul(lr_tensor)
+                p.data = p.data.sub(update)
+                
+            else:
+                # Simple SGD: p = p - lr * grad
+                # p.data.sub(grad * lr)
+                
+                # Create LR tensor
+                size = p.data.size()
+                lr_vec = [self.lr] * size
+                lr_tensor = backend.Tensor(lr_vec, p.shape)
+                
+                update = p.grad.mul(lr_tensor)
+                p.data = p.data.sub(update) 
 
 class Adam(Optimizer):
     def __init__(self, parameters, lr=0.001, betas=(0.9, 0.999), eps=1e-8):
