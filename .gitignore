@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.so
+*.o
+venv/
+.vscode/
+model_weights.pkl
+.DS_Store
